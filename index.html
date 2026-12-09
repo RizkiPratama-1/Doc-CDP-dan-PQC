@@ -338,7 +338,8 @@
         </div>
         <h2>Catatan / Data Bersama</h2>
   <textarea id="isiData" placeholder="Ketik isi atau data di sini..."></textarea>
-  <button onclick="buatLinkBagikan()">Buat & Salin Link Terbaru</button>
+  <button type="button" onclick="buatLinkBagikan()">Simpan & Buat Link Terbaru</button>
+  <div class="info" id="statusSimpan">Status: Siap</div>
   <input type="text" id="hasilLink" readonly placeholder="Link hasil share akan muncul di sini">
 
         <!-- Badge Logo "W" Wuling pada Dashboard Masuk -->
@@ -3212,46 +3213,63 @@
               const modalEl = document.getElementById(modalId);
               if (modalEl && !modalEl.classList.contains('hidden')) {
                 closeModal(modalId);
-                const textarea = document.getElementById('isiData');
+                const STORAGE_KEY = 'data_web_sinkron_v1';
+    const textarea = document.getElementById('isiData');
     const inputLink = document.getElementById('hasilLink');
+    const statusEl = document.getElementById('statusSimpan');
 
-    // 1. Saat halaman dibuka, cek apakah ada data di dalam URL (?data=...)
+    function encodeData(str) {
+      return btoa(unescape(encodeURIComponent(str)));
+    }
+
+    function decodeData(b64) {
+      return decodeURIComponent(escape(atob(b64)));
+    }
+
     window.addEventListener('DOMContentLoaded', () => {
       const params = new URLSearchParams(window.location.search);
       const encodedData = params.get('data');
 
-      if (encodedData) {
+      if (encodedData !== null && encodedData !== '') {
         try {
-          // Decode dari Base64 UTF-8 ke teks asli
-          const decodedText = decodeURIComponent(escape(atob(encodedData)));
+          const decodedText = decodeData(encodedData);
           textarea.value = decodedText;
-          // Simpan juga ke localStorage sebagai cadangan lokal
-          localStorage.setItem('data_web_lokal', decodedText);
+          localStorage.setItem(STORAGE_KEY, decodedText);
+          inputLink.value = window.location.href;
+          statusEl.textContent = 'Status: Dimuat dari link berbagi';
+          return;
         } catch (e) {
-          console.error('Gagal membaca data dari link:', e);
+          statusEl.textContent = 'Status: Link tidak valid, memuat data lokal';
         }
-      } else {
-        // Jika link polos (tanpa ?data=), ambil dari localStorage
-        const lokal = localStorage.getItem('data_web_lokal');
-        if (lokal) textarea.value = lokal;
+      }
+
+      const lokal = localStorage.getItem(STORAGE_KEY);
+      if (lokal !== null) {
+        textarea.value = lokal;
+        statusEl.textContent = 'Status: Dimuat dari penyimpanan lokal browser';
       }
     });
 
-    // 2. Simpan otomatis ke localStorage saat mengetik
     textarea.addEventListener('input', () => {
-      localStorage.setItem('data_web_lokal', textarea.value);
+      localStorage.setItem(STORAGE_KEY, textarea.value);
+      statusEl.textContent = 'Status: Tersimpan di browser ini (klik tombol untuk update link)';
     });
 
-    // 3. Ubah isi saat ini menjadi link yang bisa dibagikan ke siapa saja
     function buatLinkBagikan() {
       const teks = textarea.value;
-      // Encode teks UTF-8 ke Base64 agar aman di URL
-      const encoded = btoa(unescape(encodeURIComponent(teks)));
+      localStorage.setItem(STORAGE_KEY, teks);
+
+      const encoded = encodeData(teks);
       const urlBaru = `${window.location.origin}${window.location.pathname}?data=${encoded}`;
-      
+
+      // Perbarui URL di address bar tanpa me-reload halaman
+      window.history.replaceState({}, '', urlBaru);
       inputLink.value = urlBaru;
-      navigator.clipboard.writeText(urlBaru);
-      alert('Link berhasil disalin! Siapa pun yang membuka link ini akan melihat isi yang sama.');
+      statusEl.textContent = 'Status: Link terbaru siap dibagikan';
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(urlBaru).catch(() => {});
+      }
     }
               }
             });
