@@ -3214,6 +3214,32 @@
         });
       });
     })();
+    // 1. NAMA PENYIMPANAN (Ubah jika perlu, jangan pakai spasi)
+  const KUNCI_DATA = "database_aplikasi_saya";
+
+  // 2. FUNGSI SIMPAN (Panggil fungsi ini saat tombol Simpan/Edit diklik)
+  // Cara pakai: simpanDataOtomatis(variabelArrayDataAnda);
+  function simpanDataOtomatis(semuaData) {
+    localStorage.setItem(KUNCI_DATA, JSON.stringify(semuaData));
+    console.log("Berhasil disimpan tanpa download!");
+  }
+
+  // 3. FUNGSI AMBIL DATA (Panggil saat halaman pertama kali dibuka)
+  // Cara pakai: let dataSaya = ambilDataOtomatis();
+  function ambilDataOtomatis() {
+    const dataTersimpan = localStorage.getItem(KUNCI_DATA);
+    if (dataTersimpan) {
+      return JSON.parse(dataTersimpan); // Mengembalikan data terakhir
+    }
+    return []; // Jika masih kosong, kembalikan daftar kosong
+  }
+
+  // 4. FUNGSI EDIT 1 DATA SAJA
+  // Cara pakai: editSatuItem(variabelArrayDataAnda, nomorUrutIndex, dataBaru);
+  function editSatuItem(semuaData, index, nilaiBaru) {
+    semuaData[index] = nilaiBaru; // Ubah 1 data saja
+    simpanDataOtomatis(semuaData); // Langsung timpa di memori browser
+  }
   </script>
 </body>
 </html>
