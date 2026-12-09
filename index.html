@@ -336,11 +336,6 @@
           <p class="text-xs sm:text-sm font-extrabold tracking-tight text-slate-900 dark:text-white">Control dokumen QI</p>
           <p class="text-[11px] text-amber-700 dark:text-amber-400 font-semibold">PT SGMW Wuling Motor Indonesia</p>
         </div>
-        <h2>Catatan / Data Bersama</h2>
-  <textarea id="isiData" placeholder="Ketik isi atau data di sini..."></textarea>
-  <button type="button" onclick="buatLinkBagikan()">Simpan & Buat Link Terbaru</button>
-  <div class="info" id="statusSimpan">Status: Siap</div>
-  <input type="text" id="hasilLink" readonly placeholder="Link hasil share akan muncul di sini">
 
         <!-- Badge Logo "W" Wuling pada Dashboard Masuk -->
         <div class="ml-1 inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 shadow-xs" title="Logo Wuling — PT SGMW Wuling Motor Indonesia">
@@ -3213,64 +3208,1217 @@
               const modalEl = document.getElementById(modalId);
               if (modalEl && !modalEl.classList.contains('hidden')) {
                 closeModal(modalId);
-                const STORAGE_KEY = 'data_web_sinkron_v1';
-    const textarea = document.getElementById('isiData');
-    const inputLink = document.getElementById('hasilLink');
-    const statusEl = document.getElementById('statusSimpan');
+                <!-- ===================================================================== -->
+  <!-- SCRIPT UTAMA APLIKASI (CLOUD REAL-TIME FIREBASE + SHEETJS)           -->
+  <!-- ===================================================================== -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getDatabase, ref, set, remove, onValue, get } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
-    function encodeData(str) {
-      return btoa(unescape(encodeURIComponent(str)));
+    // =========================================================================
+    // ⚠️ GANTI BAGIAN INI DENGAN CONFIG DARI FIREBASE CONSOLE PROYEKMU
+    // =========================================================================
+    const firebaseConfig = {
+      apiKey: "ISI_API_KEY_FIREBASE_KAMU",
+      authDomain: "ISI_PROJECT_ID.firebaseapp.com",
+      databaseURL: "https://ISI_PROJECT_ID-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "ISI_PROJECT_ID",
+      storageBucket: "ISI_PROJECT_ID.appspot.com",
+      messagingSenderId: "ISI_SENDER_ID",
+      appId: "ISI_APP_ID"
+    };
+
+    let dbCloud = null;
+    let isCloudReady = false;
+
+    try {
+      if (firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith('ISI_')) {
+        const firebaseApp = initializeApp(firebaseConfig);
+        dbCloud = getDatabase(firebaseApp);
+        isCloudReady = true;
+      }
+    } catch (err) {
+      console.warn('Firebase belum dikonfigurasi, berjalan dalam mode lokal:', err);
     }
 
-    function decodeData(b64) {
-      return decodeURIComponent(escape(atob(b64)));
+    // =========================================================================
+    // 0. DARK MODE CONTROLLER
+    // =========================================================================
+    const THEME_STORAGE_KEY = 'control_dokumen_qi_theme_v1';
+
+    function applyTheme(isDark) {
+      const root = document.documentElement;
+      if (isDark) {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
+      } catch (e) {}
+      document.querySelectorAll('.theme-toggle-label').forEach((el) => {
+        el.textContent = isDark ? 'Light Mode' : 'Dark Mode';
+      });
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
     }
 
-    window.addEventListener('DOMContentLoaded', () => {
-      const params = new URLSearchParams(window.location.search);
-      const encodedData = params.get('data');
+    function initTheme() {
+      let saved = null;
+      try {
+        saved = localStorage.getItem(THEME_STORAGE_KEY);
+      } catch (e) {}
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      applyTheme(saved ? saved === 'dark' : prefersDark);
+    }
 
-      if (encodedData !== null && encodedData !== '') {
+    initTheme();
+
+    // =========================================================================
+    // 1. KONFIGURASI TOTAL VIN (1–8), TYPE KENDARAAN & STATUS VERIFIKASI
+    // =========================================================================
+    const VIN_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
+    const VERIFICATION_STATUSES = [
+      { value: 'Open', label: 'Open' },
+      { value: 'Verifying', label: 'Verifying' },
+      { value: 'Close Issue', label: 'Close Issue' }
+    ];
+    const VEHICLE_TYPES = ['113', '210', '202', '310', '112PR', '230', '260', '520SR', '520MR', '350', '112', 'EQ100'];
+
+    function normalizeVehicleType(rawType) {
+      const cleaned = String(rawType || '').trim().toUpperCase();
+      return VEHICLE_TYPES.find((t) => t.toUpperCase() === cleaned) || '113';
+    }
+
+    function getVehicleBadgeHtml(vehicleType) {
+      const vType = normalizeVehicleType(vehicleType);
+      return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-indigo-50 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700">Type ${escapeHtml(vType)}</span>`;
+    }
+
+    function normalizeTotalVin(rawVin) {
+      const parsed = parseInt(rawVin, 10);
+      if (Number.isNaN(parsed) || parsed < 1) return 1;
+      return parsed > 8 ? 8 : parsed;
+    }
+
+    function normalizeVerificationStatus(rawStatus) {
+      const s = String(rawStatus || '').trim().toLowerCase();
+      if (s === 'close issue' || s === 'closed' || s === 'close') return 'Close Issue';
+      if (s === 'verifying' || s === 'in progress' || s === 'verified') return 'Verifying';
+      return 'Open';
+    }
+
+    // =========================================================================
+    // 2. KONVERSI ARRAYBUFFER <-> BASE64 & SINKRONISASI CLOUD + LOKAL
+    // =========================================================================
+    const STORAGE_META_KEY = 'control_dokumen_qi_meta_v3';
+    const DB_NAME = 'ControlDokumenQIDB_v3';
+    const DB_VERSION = 1;
+    const STORE_NAME = 'excel_files';
+    let dbInstance = null;
+
+    function arrayBufferToBase64(buffer) {
+      let binary = '';
+      const bytes = new Uint8Array(buffer);
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+      }
+      return btoa(binary);
+    }
+
+    function base64ToArrayBuffer(base64) {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes.buffer;
+    }
+
+    function openFilesDB() {
+      return new Promise((resolve, reject) => {
+        if (dbInstance) return resolve(dbInstance);
+        if (!window.indexedDB) return reject(new Error('IndexedDB tidak didukung'));
+        const request = indexedDB.open(DB_NAME, DB_VERSION);
+        request.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          }
+        };
+        request.onsuccess = (e) => {
+          dbInstance = e.target.result;
+          resolve(dbInstance);
+        };
+        request.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    async function saveFileBinary(id, fileName, mimeType, arrayBuffer) {
+      // 1. Simpan ke IndexedDB lokal sebagai cache cepat
+      try {
+        const db = await openFilesDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put({ id, fileName, mimeType, data: arrayBuffer });
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = (e) => reject(e.target.error);
+        });
+      } catch (err) {
+        console.warn('Cache lokal gagal:', err);
+      }
+
+      // 2. Sinkronkan file Excel ke Firebase Cloud agar HP/Laptop lain bisa membuka
+      if (isCloudReady && dbCloud) {
         try {
-          const decodedText = decodeData(encodedData);
-          textarea.value = decodedText;
-          localStorage.setItem(STORAGE_KEY, decodedText);
-          inputLink.value = window.location.href;
-          statusEl.textContent = 'Status: Dimuat dari link berbagi';
-          return;
-        } catch (e) {
-          statusEl.textContent = 'Status: Link tidak valid, memuat data lokal';
+          const base64Data = arrayBufferToBase64(arrayBuffer);
+          await set(ref(dbCloud, `qi_files/${id}`), {
+            fileName,
+            mimeType: mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            base64: base64Data,
+            updatedAt: Date.now()
+          });
+        } catch (err) {
+          console.error('Gagal mengunggah file Excel ke Cloud:', err);
+          showToast('File tersimpan lokal, namun gagal sinkron ke Cloud.', 'error');
+        }
+      }
+      return true;
+    }
+
+    async function getFileBinary(id) {
+      // 1. Ambil dari Firebase Cloud terlebih dahulu agar selalu dapat versi paling baru
+      if (isCloudReady && dbCloud) {
+        try {
+          const snap = await get(ref(dbCloud, `qi_files/${id}`));
+          if (snap.exists()) {
+            const val = snap.val();
+            if (val && val.base64) {
+              const buffer = base64ToArrayBuffer(val.base64);
+              // Perbarui cache lokal
+              try {
+                const db = await openFilesDB();
+                const tx = db.transaction(STORE_NAME, 'readwrite');
+                tx.objectStore(STORE_NAME).put({ id, fileName: val.fileName, mimeType: val.mimeType, data: buffer });
+              } catch (e) {}
+              return { id, fileName: val.fileName, mimeType: val.mimeType, data: buffer };
+            }
+          }
+        } catch (err) {
+          console.warn('Gagal mengambil file dari Cloud, mencoba cache lokal:', err);
         }
       }
 
-      const lokal = localStorage.getItem(STORAGE_KEY);
-      if (lokal !== null) {
-        textarea.value = lokal;
-        statusEl.textContent = 'Status: Dimuat dari penyimpanan lokal browser';
-      }
-    });
-
-    textarea.addEventListener('input', () => {
-      localStorage.setItem(STORAGE_KEY, textarea.value);
-      statusEl.textContent = 'Status: Tersimpan di browser ini (klik tombol untuk update link)';
-    });
-
-    function buatLinkBagikan() {
-      const teks = textarea.value;
-      localStorage.setItem(STORAGE_KEY, teks);
-
-      const encoded = encodeData(teks);
-      const urlBaru = `${window.location.origin}${window.location.pathname}?data=${encoded}`;
-
-      // Perbarui URL di address bar tanpa me-reload halaman
-      window.history.replaceState({}, '', urlBaru);
-      inputLink.value = urlBaru;
-      statusEl.textContent = 'Status: Link terbaru siap dibagikan';
-
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(urlBaru).catch(() => {});
+      // 2. Fallback ke IndexedDB lokal
+      try {
+        const db = await openFilesDB();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(id);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = (e) => reject(e.target.error);
+        });
+      } catch (err) {
+        return null;
       }
     }
+
+    async function deleteFileBinary(id) {
+      try {
+        const db = await openFilesDB();
+        await new Promise((resolve) => {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).delete(id);
+          tx.oncomplete = () => resolve(true);
+        });
+      } catch (e) {}
+
+      if (isCloudReady && dbCloud) {
+        try {
+          await remove(ref(dbCloud, `qi_files/${id}`));
+        } catch (e) {
+          console.warn('Gagal menghapus file dari Cloud:', e);
+        }
+      }
+      return true;
+    }
+
+    // =========================================================================
+    // 3. STATE APLIKASI & DATA AWAL
+    // =========================================================================
+    let documents = [];
+    let currentTabType = 'ALL';
+    let currentRankFilter = 'ALL';
+    let vinFilter = 'ALL';
+    let vehicleTypeFilter = 'ALL';
+    let statusFilter = 'ALL';
+    let searchQuery = '';
+
+    let activePreviewDocId = null;
+    let activeWorkbook = null;
+    let activeSheetName = null;
+    let activeSheetRows = [];
+    let pendingDeleteId = null;
+
+    function createSampleWorkbookBuffer(sheetTitle, rowsData) {
+      try {
+        if (typeof XLSX === 'undefined') return new ArrayBuffer(0);
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.aoa_to_sheet(rowsData);
+        XLSX.utils.book_append_sheet(wb, ws, sheetTitle || 'Sheet1');
+        return XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+      } catch (err) {
+        return new ArrayBuffer(0);
+      }
+    }
+
+    async function seedInitialSampleData() {
+      const today = new Date().toISOString().split('T')[0];
+      const sampleSpecs = [
+        {
+          id: 'doc-sample-pqc-01',
+          docNumber: 'PQC-SGMW-001',
+          title: 'Verifikasi Torsi Roda & Suspensi Depan EV',
+          docType: 'PQC',
+          docRank: 'A',
+          vehicleType: 'EQ100',
+          totalVin: 4,
+          pic: 'Budi Santoso',
+          status: 'Verifying',
+          date: today,
+          notes: 'Kontrol kekencangan baut & pemeriksaan visual pada line perakitan.',
+          fileName: 'PQC-SGMW-001_EQ100.xlsx',
+          sheetName: 'Control_PQC',
+          rows: [
+            ['No', 'VIN / Unit ID', 'Item Pemeriksaan', 'Standar', 'Total VIN (1-8)', 'Status Verifikasi'],
+            [1, 'VIN-EQ100-0101', 'Torsi Hub Roda Depan Kiri', '110 ± 5 Nm', 4, 'Verifying'],
+            [2, 'VIN-EQ100-0102', 'Torsi Hub Roda Depan Kanan', '110 ± 5 Nm', 4, 'Verifying'],
+            [3, 'VIN-EQ100-0103', 'Clearance Shock Absorber', 'OK / No Leak', 4, 'Open'],
+            [4, 'VIN-EQ100-0104', 'Final Torque Audit', 'Passed', 4, 'Close Issue']
+          ]
+        },
+        {
+          id: 'doc-sample-cdp-01',
+          docNumber: 'CDP-SGMW-002',
+          title: 'Deteksi Kebocoran Seal Pintu & Weatherstrip',
+          docType: 'CDP',
+          docRank: 'B',
+          vehicleType: '230',
+          totalVin: 6,
+          pic: 'Rina Wijaya',
+          status: 'Open',
+          date: today,
+          notes: 'Water test & concern detection pada unit produksi batch awal.',
+          fileName: 'CDP-SGMW-002_230.xlsx',
+          sheetName: 'Control_CDP',
+          rows: [
+            ['No', 'VIN / Unit ID', 'Area Deteksi', 'Hasil Uji', 'Total VIN (1-8)', 'Status Verifikasi'],
+            [1, 'VIN-230-0201', 'Front Door LH Seal', 'Cek Ulang', 6, 'Open'],
+            [2, 'VIN-230-0202', 'Front Door RH Seal', 'Normal', 6, 'Close Issue'],
+            [3, 'VIN-230-0203', 'Rear Hatch Weatherstrip', 'Perlu Penyesuaian', 6, 'Verifying']
+          ]
+        }
+      ];
+
+      const seededDocs = [];
+      for (const item of sampleSpecs) {
+        const buffer = createSampleWorkbookBuffer(item.sheetName, item.rows);
+        if (buffer && buffer.byteLength > 0) {
+          await saveFileBinary(item.id, item.fileName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer);
+        }
+        seededDocs.push({
+          id: item.id,
+          docNumber: item.docNumber,
+          title: item.title,
+          docType: item.docType,
+          docRank: item.docRank,
+          vehicleType: normalizeVehicleType(item.vehicleType),
+          totalVin: normalizeTotalVin(item.totalVin),
+          pic: item.pic,
+          status: normalizeVerificationStatus(item.status),
+          date: item.date,
+          notes: item.notes,
+          fileName: item.fileName,
+          fileSize: buffer ? buffer.byteLength : 1024,
+          createdAt: Date.now()
+        });
+      }
+
+      documents = seededDocs;
+      await persistMetadata();
+    }
+
+    // =========================================================================
+    // 4. UTILITAS FORMAT, BADGE & TOAST
+    // =========================================================================
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatBytes(bytes) {
+      const num = Number(bytes) || 0;
+      if (num <= 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.min(units.length - 1, Math.floor(Math.log(num) / Math.log(1024)));
+      const val = num / Math.pow(1024, i);
+      return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+    }
+
+    function getRankBadgeHtml(rank) {
+      const r = String(rank || 'D').toUpperCase();
+      const map = {
+        A: 'bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-200 border-rose-200 dark:border-rose-800',
+        B: 'bg-orange-100 dark:bg-orange-950/80 text-orange-800 dark:text-orange-200 border-orange-200 dark:border-orange-800',
+        C: 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800',
+        D: 'bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-200 border-sky-200 dark:border-sky-800'
+      };
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-extrabold border ${map[r] || map.D}">Rank ${escapeHtml(r)}</span>`;
+    }
+
+    function getStatusBadgeHtml(status) {
+      const norm = normalizeVerificationStatus(status);
+      if (norm === 'Close Issue') {
+        return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Close Issue</span>`;
+      }
+      if (norm === 'Verifying') {
+        return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-sky-800"><span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>Verifying</span>`;
+      }
+      return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Open</span>`;
+    }
+
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const styles = {
+        success: 'bg-slate-900 dark:bg-slate-800 text-white border-emerald-500/60',
+        error: 'bg-rose-950 text-rose-100 border-rose-500/70',
+        info: 'bg-slate-900 dark:bg-slate-800 text-sky-100 border-sky-500/60'
+      };
+      const iconName = type === 'error' ? 'alert-circle' : type === 'info' ? 'info' : 'check-circle-2';
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-xl text-xs sm:text-sm font-semibold transition-all duration-300 ${styles[type] || styles.success}`;
+      toast.innerHTML = `<i data-lucide="${iconName}" class="w-4 h-4 shrink-0 ${type === 'error' ? 'text-rose-400' : type === 'info' ? 'text-sky-400' : 'text-emerald-400'}"></i><span class="flex-1">${escapeHtml(message)}</span>`;
+      container.appendChild(toast);
+      if (window.lucide) window.lucide.createIcons({ nodes: [toast] });
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-8px)';
+        setTimeout(() => toast.remove(), 260);
+      }, 3200);
+    }
+
+    // =========================================================================
+    // 5. RENDER KPI, DISTRIBUSI VIN & TABEL DOKUMEN
+    // =========================================================================
+    function getFilteredDocuments() {
+      return documents.filter((doc) => {
+        if (currentTabType !== 'ALL' && doc.docType !== currentTabType) return false;
+        if (currentRankFilter !== 'ALL' && String(doc.docRank || '').toUpperCase() !== currentRankFilter) return false;
+        if (vinFilter !== 'ALL' && normalizeTotalVin(doc.totalVin) !== normalizeTotalVin(vinFilter)) return false;
+        if (vehicleTypeFilter !== 'ALL' && normalizeVehicleType(doc.vehicleType) !== normalizeVehicleType(vehicleTypeFilter)) return false;
+        if (statusFilter !== 'ALL' && normalizeVerificationStatus(doc.status) !== statusFilter) return false;
+
+        if (searchQuery.trim() !== '') {
+          const q = searchQuery.toLowerCase();
+          const haystack = [doc.docNumber, doc.title, doc.docType, doc.docRank, doc.vehicleType, doc.pic, doc.status, doc.fileName, doc.notes]
+            .map((v) => String(v || '').toLowerCase())
+            .join(' ');
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderStats() {
+      const totalDocs = documents.length;
+      const pqcDocs = documents.filter((d) => d.docType === 'PQC');
+      const cdpDocs = documents.filter((d) => d.docType === 'CDP');
+      const totalVinSum = documents.reduce((acc, d) => acc + normalizeTotalVin(d.totalVin), 0);
+      const countRank = (list, rankLetter) => list.filter((d) => String(d.docRank || '').toUpperCase() === rankLetter).length;
+      const closedCount = documents.filter((d) => normalizeVerificationStatus(d.status) === 'Close Issue').length;
+      const inProgressCount = totalDocs - closedCount;
+      const closeRate = totalDocs > 0 ? Math.round((closedCount / totalDocs) * 100) : 0;
+
+      const setText = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(val);
+      };
+
+      setText('stat-total', totalDocs);
+      setText('stat-total-vin-sum', `${totalVinSum} VIN`);
+      setText('stat-pqc', pqcDocs.length);
+      setText('stat-pqc-rank-a', countRank(pqcDocs, 'A'));
+      setText('stat-pqc-rank-b', countRank(pqcDocs, 'B'));
+      setText('stat-pqc-rank-c', countRank(pqcDocs, 'C'));
+      setText('stat-pqc-rank-d', countRank(pqcDocs, 'D'));
+
+      setText('stat-cdp', cdpDocs.length);
+      setText('stat-rank-a', countRank(cdpDocs, 'A'));
+      setText('stat-rank-b', countRank(cdpDocs, 'B'));
+      setText('stat-rank-c', countRank(cdpDocs, 'C'));
+      setText('stat-rank-d', countRank(cdpDocs, 'D'));
+
+      setText('stat-closed-issue', closedCount);
+      setText('stat-close-rate', `${closeRate}%`);
+      setText('stat-in-progress', `${inProgressCount} Dokumen`);
+
+      setText('badge-count-all', totalDocs);
+      setText('badge-count-pqc', pqcDocs.length);
+      setText('badge-count-cdp', cdpDocs.length);
+
+      setText('gateway-count-pqc', pqcDocs.length);
+      setText('gateway-count-cdp', cdpDocs.length);
+      setText('gateway-total-vin', totalVinSum);
+    }
+
+    function renderVinDistributionGrid() {
+      const grid = document.getElementById('vin-distribution-grid');
+      const clearBtn = document.getElementById('btn-clear-vin-filter');
+      if (!grid) return;
+
+      if (clearBtn) {
+        clearBtn.classList.toggle('hidden', vinFilter === 'ALL');
+      }
+
+      grid.innerHTML = VIN_OPTIONS.map((vinNum) => {
+        const matching = documents.filter((d) => normalizeTotalVin(d.totalVin) === vinNum);
+        const isSelected = vinFilter !== 'ALL' && normalizeTotalVin(vinFilter) === vinNum;
+        const activeClass = isSelected
+          ? 'ring-2 ring-sky-500 border-sky-500 bg-sky-50 dark:bg-sky-950/80'
+          : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 hover:border-sky-300 dark:hover:border-sky-700';
+
+        return `
+          <button type="button" data-vin-box="${vinNum}" class="text-left rounded-xl border p-3 transition cursor-pointer ${activeClass}">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold text-sky-700 dark:text-sky-400">${vinNum} VIN</span>
+              <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">${matching.length} dok</span>
+            </div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Klik untuk filter</p>
+          </button>
+        `;
+      }).join('');
+
+      grid.querySelectorAll('[data-vin-box]').forEach((box) => {
+        box.addEventListener('click', () => {
+          const clickedVin = box.getAttribute('data-vin-box');
+          vinFilter = vinFilter === clickedVin ? 'ALL' : clickedVin;
+          const selectEl = document.getElementById('filter-total-vin');
+          if (selectEl) selectEl.value = vinFilter;
+          renderAll();
+        });
+      });
+    }
+
+    function renderDocumentsTable() {
+      const tbody = document.getElementById('document-table-body');
+      const emptyState = document.getElementById('empty-state');
+      const infoText = document.getElementById('table-info-text');
+      if (!tbody) return;
+
+      const filtered = getFilteredDocuments();
+
+      if (infoText) {
+        const syncModeText = isCloudReady ? ' • Cloud Sync Aktif (Real-time)' : ' • Mode Lokal (Isi firebaseConfig untuk sinkron antar perangkat)';
+        infoText.textContent = `Menampilkan ${filtered.length} dari ${documents.length} dokumen${syncModeText}`;
+      }
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '';
+        if (emptyState) emptyState.classList.remove('hidden');
+        return;
+      }
+
+      if (emptyState) emptyState.classList.add('hidden');
+
+      tbody.innerHTML = filtered.map((doc) => {
+        const typeBadge = doc.docType === 'CDP'
+          ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700">CDP</span>`
+          : `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-sky-700">PQC</span>`;
+
+        return `
+          <tr class="hover:bg-slate-50/90 dark:hover:bg-slate-800/40 transition">
+            <td class="py-3.5 px-4 sm:px-5 align-top">
+              <div class="font-mono text-xs font-bold text-[#E60012] dark:text-rose-400">${escapeHtml(doc.docNumber)}</div>
+              <div class="font-bold text-slate-900 dark:text-white mt-0.5">${escapeHtml(doc.title)}</div>
+              ${doc.notes ? `<p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">${escapeHtml(doc.notes)}</p>` : ''}
+            </td>
+            <td class="py-3.5 px-4 align-top">
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${typeBadge}
+                ${getRankBadgeHtml(doc.docRank)}
+                ${getVehicleBadgeHtml(doc.vehicleType)}
+              </div>
+            </td>
+            <td class="py-3.5 px-4 align-top">
+              <button type="button" data-action="preview" data-id="${escapeHtml(doc.id)}" class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline text-left cursor-pointer">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4 shrink-0"></i>
+                <span class="truncate max-w-[180px]">${escapeHtml(doc.fileName)}</span>
+              </button>
+              <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">${formatBytes(doc.fileSize)}</div>
+            </td>
+            <td class="py-3.5 px-4 align-top">
+              <div class="flex flex-col gap-1.5 items-start">
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-50 dark:bg-sky-950/70 text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-sky-800">
+                  Total VIN: ${normalizeTotalVin(doc.totalVin)}
+                </span>
+                ${getStatusBadgeHtml(doc.status)}
+              </div>
+            </td>
+            <td class="py-3.5 px-4 align-top hidden md:table-cell text-xs text-slate-600 dark:text-slate-400">
+              <div class="font-semibold text-slate-800 dark:text-slate-200">${escapeHtml(doc.pic)}</div>
+              <div class="mt-0.5">${escapeHtml(doc.date || '-')}</div>
+            </td>
+            <td class="py-3.5 px-4 sm:px-5 align-top text-right">
+              <div class="inline-flex items-center justify-end gap-1.5">
+                <button type="button" data-action="preview" data-id="${escapeHtml(doc.id)}" class="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 border border-emerald-200 dark:border-emerald-800 transition cursor-pointer" title="Kontrol & Preview Excel">
+                  <i data-lucide="eye" class="w-4 h-4"></i>
+                </button>
+                <button type="button" data-action="download" data-id="${escapeHtml(doc.id)}" class="p-2 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/70 border border-sky-200 dark:border-sky-800 transition cursor-pointer" title="Unduh File Excel">
+                  <i data-lucide="download" class="w-4 h-4"></i>
+                </button>
+                <button type="button" data-action="edit" data-id="${escapeHtml(doc.id)}" class="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/70 border border-amber-200 dark:border-amber-800 transition cursor-pointer" title="Edit Dokumen">
+                  <i data-lucide="pencil" class="w-4 h-4"></i>
+                </button>
+                <button type="button" data-action="delete" data-id="${escapeHtml(doc.id)}" class="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/70 border border-rose-200 dark:border-rose-800 transition cursor-pointer" title="Hapus Dokumen">
+                  <i data-lucide="trash-2" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      if (window.lucide) window.lucide.createIcons({ nodes: [tbody] });
+    }
+
+    function renderAll() {
+      renderStats();
+      renderVinDistributionGrid();
+      renderDocumentsTable();
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 6. KONTROL PENYIMPANAN CLOUD REAL-TIME + LOAD DOKUMEN
+    // =========================================================================
+    async function persistMetadata() {
+      try {
+        localStorage.setItem(STORAGE_META_KEY, JSON.stringify(documents));
+      } catch (e) {}
+
+      if (isCloudReady && dbCloud) {
+        try {
+          await set(ref(dbCloud, 'qi_documents'), documents);
+        } catch (err) {
+          console.error('Gagal menyinkronkan metadata ke Cloud:', err);
+          showToast('Gagal menyimpan perubahan ke server Cloud.', 'error');
+        }
+      }
+    }
+
+    async function loadDocuments() {
+      try {
+        await openFilesDB();
+      } catch (e) {}
+
+      // Jika Firebase sudah diisi, gunakan listener Real-Time Cloud
+      if (isCloudReady && dbCloud) {
+        const docsRef = ref(dbCloud, 'qi_documents');
+        onValue(docsRef, async (snapshot) => {
+          const val = snapshot.val();
+          if (val === null) {
+            // Cloud masih kosong: isi dengan data contoh awal sekali saja
+            await seedInitialSampleData();
+            return;
+          }
+          const list = Array.isArray(val) ? val : Object.values(val);
+          documents = list.filter(Boolean).map((d) => ({
+            ...d,
+            docRank: d.docRank || d.cdpRank || 'D',
+            vehicleType: normalizeVehicleType(d.vehicleType),
+            totalVin: normalizeTotalVin(d.totalVin),
+            status: normalizeVerificationStatus(d.status)
+          }));
+          try {
+            localStorage.setItem(STORAGE_META_KEY, JSON.stringify(documents));
+          } catch (e) {}
+          renderAll();
+        });
+        return;
+      }
+
+      // Fallback jika firebaseConfig belum diisi
+      let raw = null;
+      try {
+        raw = localStorage.getItem(STORAGE_META_KEY);
+      } catch (e) {}
+
+      if (!raw) {
+        await seedInitialSampleData();
+      } else {
+        try {
+          const parsed = JSON.parse(raw);
+          documents = Array.isArray(parsed)
+            ? parsed.map((d) => ({
+                ...d,
+                docRank: d.docRank || d.cdpRank || 'D',
+                vehicleType: normalizeVehicleType(d.vehicleType),
+                totalVin: normalizeTotalVin(d.totalVin),
+                status: normalizeVerificationStatus(d.status)
+              }))
+            : [];
+        } catch (e) {
+          documents = [];
+        }
+      }
+      renderAll();
+    }
+
+    function enterMainDashboard(openUploadAfter = false) {
+      const gatewayEl = document.getElementById('gateway-dashboard');
+      const mainAppEl = document.getElementById('main-app-wrapper');
+      if (!gatewayEl || !mainAppEl) return;
+
+      gatewayEl.classList.add('hidden');
+      mainAppEl.classList.remove('hidden');
+      mainAppEl.classList.add('flex', 'app-reveal');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.lucide) window.lucide.createIcons({ nodes: [mainAppEl] });
+      renderAll();
+
+      if (openUploadAfter) {
+        setTimeout(() => openCreateModal(), 280);
+      }
+    }
+
+    function returnToGatewayDashboard() {
+      const gatewayEl = document.getElementById('gateway-dashboard');
+      const mainAppEl = document.getElementById('main-app-wrapper');
+      if (!gatewayEl || !mainAppEl) return;
+
+      mainAppEl.classList.add('hidden');
+      mainAppEl.classList.remove('flex', 'app-reveal');
+      gatewayEl.classList.remove('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.lucide) window.lucide.createIcons({ nodes: [gatewayEl] });
+    }
+
+    // =========================================================================
+    // 7. FILTER TAB & RANK
+    // =========================================================================
+    function setTabType(type) {
+      currentTabType = type;
+      document.querySelectorAll('.tab-type-btn').forEach((btn) => {
+        const isMatch = btn.getAttribute('data-tab-type') === type;
+        btn.className = isMatch
+          ? 'tab-type-btn px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center gap-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+          : 'tab-type-btn px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white';
+      });
+      renderDocumentsTable();
+    }
+
+    function setRankFilter(rank) {
+      currentRankFilter = rank;
+      document.querySelectorAll('.rank-filter-btn').forEach((btn) => {
+        const btnRank = btn.getAttribute('data-rank-filter');
+        const isActive = btnRank === rank;
+        if (btnRank === 'ALL') {
+          btn.className = isActive
+            ? 'rank-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-[#E60012] text-white shadow-2xs'
+            : 'rank-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700';
+        } else {
+          btn.className = isActive
+            ? 'rank-filter-btn px-3 py-1.5 rounded-lg text-xs font-bold transition bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-2xs flex items-center gap-1.5'
+            : 'rank-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5';
+        }
+      });
+      renderDocumentsTable();
+    }
+
+    // =========================================================================
+    // 8. MODAL TAMBAH / EDIT DOKUMEN
+    // =========================================================================
+    function openModal(modalId) {
+      const el = document.getElementById(modalId);
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+    }
+
+    function closeModal(modalId) {
+      const el = document.getElementById(modalId);
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+
+    function updateFormRankHeader() {
+      const selectedType = document.querySelector('input[name="docType"]:checked')?.value || 'PQC';
+      const rankLabel = document.getElementById('form-rank-label');
+      if (rankLabel) rankLabel.innerHTML = `2. Pilih Rank Dokumen ${selectedType} <span class="text-rose-500">*</span>`;
+    }
+
+    function openCreateModal() {
+      document.getElementById('form-document').reset();
+      document.getElementById('doc-id').value = '';
+      document.getElementById('modal-upload-title').textContent = 'Tambah Dokumen — Control dokumen QI';
+      document.getElementById('file-required-mark').classList.remove('hidden');
+      document.getElementById('selected-file-banner').classList.add('hidden');
+      document.getElementById('doc-date').value = new Date().toISOString().split('T')[0];
+      document.getElementById('doc-vehicle-type').value = vehicleTypeFilter !== 'ALL' ? vehicleTypeFilter : '113';
+      document.getElementById('doc-total-vin').value = vinFilter !== 'ALL' ? vinFilter : '1';
+      document.getElementById('doc-status').value = 'Open';
+      updateFormRankHeader();
+      openModal('modal-upload');
+    }
+
+    function openEditModal(docId) {
+      const doc = documents.find((d) => d.id === docId);
+      if (!doc) return;
+
+      document.getElementById('form-document').reset();
+      document.getElementById('doc-id').value = doc.id;
+      document.getElementById('modal-upload-title').textContent = 'Edit Dokumen & Lampiran Excel';
+      document.getElementById('file-required-mark').classList.add('hidden');
+
+      document.querySelector(`input[name="docType"][value="${doc.docType}"]`).checked = true;
+      updateFormRankHeader();
+      const rankRadio = document.querySelector(`input[name="docRank"][value="${doc.docRank || 'A'}"]`);
+      if (rankRadio) rankRadio.checked = true;
+
+      document.getElementById('doc-number').value = doc.docNumber;
+      document.getElementById('doc-title').value = doc.title;
+      document.getElementById('doc-pic').value = doc.pic;
+      document.getElementById('doc-vehicle-type').value = normalizeVehicleType(doc.vehicleType);
+      document.getElementById('doc-total-vin').value = String(normalizeTotalVin(doc.totalVin));
+      document.getElementById('doc-status').value = normalizeVerificationStatus(doc.status);
+      document.getElementById('doc-date').value = doc.date;
+      document.getElementById('doc-notes').value = doc.notes || '';
+
+      const banner = document.getElementById('selected-file-banner');
+      banner.classList.remove('hidden');
+      document.getElementById('selected-file-name').textContent = doc.fileName;
+      document.getElementById('selected-file-size').textContent = `(${formatBytes(doc.fileSize)})`;
+
+      openModal('modal-upload');
+    }
+
+    async function handleFormSubmit(event) {
+      event.preventDefault();
+      try {
+        const editId = document.getElementById('doc-id')?.value.trim() || '';
+        const docType = document.querySelector('input[name="docType"]:checked')?.value || 'PQC';
+        const docRank = document.querySelector('input[name="docRank"]:checked')?.value || 'A';
+        const docNumber = document.getElementById('doc-number').value.trim();
+        const title = document.getElementById('doc-title').value.trim();
+        const pic = document.getElementById('doc-pic').value.trim();
+        const vehicleType = normalizeVehicleType(document.getElementById('doc-vehicle-type').value);
+        const totalVin = normalizeTotalVin(document.getElementById('doc-total-vin').value);
+        const status = normalizeVerificationStatus(document.getElementById('doc-status').value);
+        const date = document.getElementById('doc-date').value || new Date().toISOString().split('T')[0];
+        const notes = document.getElementById('doc-notes').value.trim();
+        const uploadedFile = document.getElementById('doc-file').files[0] || null;
+
+        if (!docNumber || !title || !pic) {
+          showToast('Nomor dokumen, nama dokumen, dan PIC wajib diisi.', 'error');
+          return;
+        }
+        if (!editId && !uploadedFile) {
+          showToast('Silakan pilih file Excel terlebih dahulu.', 'error');
+          return;
+        }
+
+        if (editId) {
+          const idx = documents.findIndex((d) => d.id === editId);
+          if (idx === -1) return;
+          let fileName = documents[idx].fileName;
+          let fileSize = documents[idx].fileSize;
+
+          if (uploadedFile) {
+            const buffer = await uploadedFile.arrayBuffer();
+            XLSX.read(buffer, { type: 'array' });
+            await saveFileBinary(editId, uploadedFile.name, uploadedFile.type, buffer);
+            fileName = uploadedFile.name;
+            fileSize = uploadedFile.size;
+          }
+
+          documents[idx] = { ...documents[idx], docNumber, title, docType, docRank, vehicleType, totalVin, pic, status, date, notes, fileName, fileSize };
+          await persistMetadata();
+          renderAll();
+          closeModal('modal-upload');
+          showToast('Dokumen diperbarui & tersinkron ke link publik!');
+        } else {
+          const newId = 'doc-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
+          const buffer = await uploadedFile.arrayBuffer();
+          const wbCheck = XLSX.read(buffer, { type: 'array' });
+          if (!wbCheck.SheetNames || wbCheck.SheetNames.length === 0) throw new Error('File Excel kosong.');
+
+          await saveFileBinary(newId, uploadedFile.name, uploadedFile.type, buffer);
+          documents.unshift({
+            id: newId, docNumber, title, docType, docRank, vehicleType, totalVin, pic, status, date, notes,
+            fileName: uploadedFile.name, fileSize: uploadedFile.size, createdAt: Date.now()
+          });
+          await persistMetadata();
+          renderAll();
+          closeModal('modal-upload');
+          showToast('Dokumen baru tersimpan & otomatis muncul di semua perangkat!');
+        }
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal menyimpan dokumen.', 'error');
+      }
+    }
+
+    // =========================================================================
+    // 9. PREVIEW & EDIT EXCEL REAL-TIME
+    // =========================================================================
+    async function openExcelPreview(docId) {
+      const doc = documents.find((d) => d.id === docId);
+      if (!doc) return;
+
+      showToast('Memuat file Excel...', 'info');
+      const fileRecord = await getFileBinary(docId);
+      if (!fileRecord || !fileRecord.data) {
+        showToast('File Excel tidak ditemukan.', 'error');
+        return;
+      }
+
+      try {
+        activePreviewDocId = docId;
+        activeWorkbook = XLSX.read(fileRecord.data, { type: 'array' });
+
+        document.getElementById('preview-doc-title').textContent = `${doc.docNumber} — ${doc.title}`;
+        document.getElementById('preview-file-meta').textContent = `${doc.fileName} (${formatBytes(doc.fileSize)}) • Type ${normalizeVehicleType(doc.vehicleType)} • PIC: ${doc.pic} • Tanggal: ${doc.date}`;
+        document.getElementById('preview-doc-notes').textContent = doc.notes || 'Tidak ada catatan tambahan.';
+        document.getElementById('preview-vehicle-select').value = normalizeVehicleType(doc.vehicleType);
+        document.getElementById('preview-vin-select').value = String(normalizeTotalVin(doc.totalVin));
+        document.getElementById('preview-status-select').value = normalizeVerificationStatus(doc.status);
+
+        const badgeContainer = document.getElementById('preview-doc-badge');
+        badgeContainer.innerHTML = doc.docType === 'CDP'
+          ? `<span class="px-2 py-0.5 rounded-md text-xs font-bold bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 mr-1">CDP</span>${getRankBadgeHtml(doc.docRank)}`
+          : `<span class="px-2 py-0.5 rounded-md text-xs font-bold bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-200 border border-sky-200 dark:border-sky-700 mr-1">PQC</span>${getRankBadgeHtml(doc.docRank)}`;
+
+        renderSheetTabs(activeWorkbook.SheetNames);
+        selectExcelSheet(activeWorkbook.SheetNames[0]);
+        openModal('modal-excel-preview');
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal membaca file Excel.', 'error');
+      }
+    }
+
+    function renderSheetTabs(sheetNames) {
+      const container = document.getElementById('excel-sheet-tabs');
+      container.innerHTML = '';
+      sheetNames.forEach((name) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('data-sheet-name', name);
+        btn.className = 'sheet-tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 whitespace-nowrap';
+        btn.textContent = name;
+        btn.addEventListener('click', () => selectExcelSheet(name));
+        container.appendChild(btn);
+      });
+    }
+
+    function selectExcelSheet(sheetName) {
+      if (!activeWorkbook) return;
+      activeSheetName = sheetName;
+      document.querySelectorAll('.sheet-tab-btn').forEach((btn) => {
+        const isMatch = btn.getAttribute('data-sheet-name') === sheetName;
+        btn.className = isMatch
+          ? 'sheet-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold transition border border-rose-600 bg-[#E60012] text-white shadow-2xs whitespace-nowrap'
+          : 'sheet-tab-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 whitespace-nowrap';
+      });
+      activeSheetRows = XLSX.utils.sheet_to_json(activeWorkbook.Sheets[sheetName], { header: 1, defval: '' });
+      document.getElementById('excel-cell-search').value = '';
+      renderExcelTable(activeSheetRows);
+    }
+
+    async function persistEditedWorkbookToDB() {
+      if (!activePreviewDocId || !activeWorkbook || !activeSheetName) return;
+      const doc = documents.find((d) => d.id === activePreviewDocId);
+      if (!doc) return;
+
+      activeWorkbook.Sheets[activeSheetName] = XLSX.utils.aoa_to_sheet(activeSheetRows);
+      const buffer = XLSX.write(activeWorkbook, { bookType: 'xlsx', type: 'array' });
+
+      await saveFileBinary(doc.id, doc.fileName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer);
+      doc.fileSize = buffer.byteLength;
+      await persistMetadata();
+      renderDocumentsTable();
+    }
+
+    function renderExcelTable(rows, filterText = '') {
+      const wrapper = document.getElementById('excel-table-wrapper');
+      const rowCountEl = document.getElementById('excel-row-count');
+      if (!rows || rows.length === 0) {
+        wrapper.innerHTML = `<div class="p-12 text-center text-slate-500 text-sm">Worksheet kosong.</div>`;
+        rowCountEl.textContent = '0 baris';
+        return;
+      }
+
+      const headerRow = rows[0] || [];
+      let vinColIndex = headerRow.findIndex((h) => String(h).toLowerCase().includes('vin'));
+      let statusColIndex = headerRow.findIndex((h) => String(h).toLowerCase().includes('status') || String(h).toLowerCase().includes('verifikasi'));
+      if (vinColIndex === -1) vinColIndex = headerRow.length;
+      if (statusColIndex === -1 || statusColIndex === vinColIndex) statusColIndex = Math.max(headerRow.length, vinColIndex + 1);
+
+      const maxCols = Math.max(headerRow.length, vinColIndex + 1, statusColIndex + 1);
+      const indexedBodyRows = rows.slice(1).map((r, i) => ({ row: r, originalIndex: i + 1 }));
+      const visibleRows = filterText.trim() !== ''
+        ? indexedBodyRows.filter((item) => item.row.some((cell) => String(cell).toLowerCase().includes(filterText.toLowerCase())))
+        : indexedBodyRows;
+
+      let html = '<table class="excel-preview-table"><thead><tr><th class="w-12 text-center">#</th>';
+      for (let c = 0; c < maxCols; c++) {
+        if (c === vinColIndex) html += `<th class="bg-sky-100 dark:bg-sky-950 text-sky-900 dark:text-sky-200">Total VIN (1–8)</th>`;
+        else if (c === statusColIndex) html += `<th class="bg-rose-100 dark:bg-rose-950 text-rose-900 dark:text-rose-200">Status / Close Issue</th>`;
+        else html += `<th>${escapeHtml(headerRow[c] || `Kolom ${c + 1}`)}</th>`;
+      }
+      html += '</tr></thead><tbody>';
+
+      visibleRows.forEach((item, displayIdx) => {
+        const row = item.row;
+        const currentRowVin = normalizeTotalVin(row[vinColIndex] || 1);
+        const currentRowStatus = normalizeVerificationStatus(row[statusColIndex] || 'Open');
+        const isRowClosed = currentRowStatus === 'Close Issue';
+
+        html += `<tr><td class="text-center font-mono text-[11px]">${displayIdx + 1}</td>`;
+        for (let c = 0; c < maxCols; c++) {
+          if (c === vinColIndex) {
+            const opts = VIN_OPTIONS.map((v) => `<option value="${v}" ${v === currentRowVin ? 'selected' : ''}>${v} VIN</option>`).join('');
+            html += `<td><select data-row-vin-select="true" data-orig-row="${item.originalIndex}" data-vin-col="${vinColIndex}" class="px-2 py-1 rounded-lg text-xs font-bold border bg-sky-50 dark:bg-sky-950 text-sky-900 dark:text-sky-200">${opts}</select></td>`;
+          } else if (c === statusColIndex) {
+            const opts = VERIFICATION_STATUSES.map((st) => `<option value="${st.value}" ${st.value === currentRowStatus ? 'selected' : ''}>${st.label}</option>`).join('');
+            html += `<td><select data-row-status-select="true" data-orig-row="${item.originalIndex}" data-status-col="${statusColIndex}" class="px-2 py-1 rounded-lg text-xs font-bold border ${isRowClosed ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200' : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200'}">${opts}</select></td>`;
+          } else {
+            html += `<td>${escapeHtml(row[c] ?? '')}</td>`;
+          }
+        }
+        html += '</tr>';
+      });
+
+      html += '</tbody></table>';
+      wrapper.innerHTML = html;
+      rowCountEl.textContent = `${visibleRows.length} baris data`;
+    }
+
+    async function downloadOriginalExcel(docId) {
+      const doc = documents.find((d) => d.id === docId);
+      if (!doc) return;
+      const fileRecord = await getFileBinary(docId);
+      if (!fileRecord || !fileRecord.data) {
+        showToast('File tidak ditemukan.', 'error');
+        return;
+      }
+      const blob = new Blob([fileRecord.data], { type: fileRecord.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = doc.fileName || `${doc.docNumber}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Mengunduh ${doc.fileName}...`, 'info');
+    }
+
+    function exportMasterRecapToExcel() {
+      if (documents.length === 0) return showToast('Belum ada dokumen untuk diekspor.', 'error');
+      const wb = XLSX.utils.book_new();
+      const allRows = documents.map((d, idx) => ({
+        No: idx + 1,
+        'Nomor Dokumen': d.docNumber,
+        'Nama Dokumen': d.title,
+        'Tipe Dokumen': d.docType === 'PQC' ? 'PQC (Product Quality Correspondence)' : 'CDP (Concern Detection Process)',
+        'Rank Dokumen': d.docRank ? `Rank ${d.docRank}` : '-',
+        'Type Kendaraan': normalizeVehicleType(d.vehicleType),
+        'Total VIN (1-8)': normalizeTotalVin(d.totalVin),
+        'Status Verifikasi': normalizeVerificationStatus(d.status),
+        'PIC / Penanggung Jawab': d.pic,
+        Tanggal: d.date,
+        'Nama File Excel': d.fileName,
+        Catatan: d.notes || ''
+      }));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(allRows), 'Control_Dokumen_QI');
+      XLSX.writeFile(wb, `PT_SGMW_Wuling_Control_Dokumen_QI_${new Date().toISOString().split('T')[0]}.xlsx`);
+      showToast('Rekap berhasil diekspor ke Excel!');
+    }
+
+    // =========================================================================
+    // 10. EVENT LISTENERS
+    // =========================================================================
+    document.addEventListener('DOMContentLoaded', async () => {
+      applyTheme(document.documentElement.classList.contains('dark'));
+      await loadDocuments();
+
+      document.querySelectorAll('[data-theme-toggle="true"]').forEach((btn) => {
+        btn.addEventListener('click', () => applyTheme(!document.documentElement.classList.contains('dark')));
+      });
+
+      document.querySelectorAll('.tab-type-btn').forEach((btn) => {
+        btn.addEventListener('click', () => setTabType(btn.getAttribute('data-tab-type')));
+      });
+
+      document.querySelectorAll('.rank-filter-btn').forEach((btn) => {
+        btn.addEventListener('click', () => setRankFilter(btn.getAttribute('data-rank-filter')));
+      });
+
+      document.getElementById('search-input').addEventListener('input', (e) => { searchQuery = e.target.value; renderDocumentsTable(); });
+      document.getElementById('filter-total-vin').addEventListener('change', (e) => { vinFilter = e.target.value; renderAll(); });
+      document.getElementById('filter-vehicle-type').addEventListener('change', (e) => { vehicleTypeFilter = e.target.value; renderAll(); });
+      document.getElementById('filter-status').addEventListener('change', (e) => { statusFilter = e.target.value; renderAll(); });
+      document.getElementById('btn-clear-vin-filter').addEventListener('click', () => { vinFilter = 'ALL'; document.getElementById('filter-total-vin').value = 'ALL'; renderAll(); });
+
+      document.getElementById('btn-reset-filter').addEventListener('click', () => {
+        searchQuery = ''; vinFilter = 'ALL'; vehicleTypeFilter = 'ALL'; statusFilter = 'ALL'; currentRankFilter = 'ALL';
+        document.getElementById('search-input').value = '';
+        document.getElementById('filter-total-vin').value = 'ALL';
+        document.getElementById('filter-vehicle-type').value = 'ALL';
+        document.getElementById('filter-status').value = 'ALL';
+        setRankFilter('ALL');
+        setTabType('ALL');
+        renderAll();
+      });
+
+      document.getElementById('btn-open-upload').addEventListener('click', openCreateModal);
+      document.getElementById('btn-empty-add').addEventListener('click', openCreateModal);
+      document.getElementById('btn-enter-dashboard')?.addEventListener('click', () => enterMainDashboard(false));
+      document.getElementById('btn-gateway-quick-upload')?.addEventListener('click', () => enterMainDashboard(true));
+      document.getElementById('btn-back-gateway')?.addEventListener('click', returnToGatewayDashboard);
+      document.getElementById('btn-export-rekap').addEventListener('click', exportMasterRecapToExcel);
+
+      document.querySelectorAll('input[name="docType"]').forEach((radio) => radio.addEventListener('change', updateFormRankHeader));
+
+      const dropzone = document.getElementById('dropzone');
+      const fileInput = document.getElementById('doc-file');
+      dropzone.addEventListener('click', () => fileInput.click());
+      dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('border-[#E60012]'); });
+      dropzone.addEventListener('dragleave', () => dropzone.classList.remove('border-[#E60012]'));
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('border-[#E60012]');
+        if (e.dataTransfer.files?.length > 0) {
+          fileInput.files = e.dataTransfer.files;
+          document.getElementById('selected-file-banner').classList.remove('hidden');
+          document.getElementById('selected-file-name').textContent = e.dataTransfer.files[0].name;
+          document.getElementById('selected-file-size').textContent = `(${formatBytes(e.dataTransfer.files[0].size)})`;
+        }
+      });
+      fileInput.addEventListener('change', () => {
+        if (fileInput.files?.length > 0) {
+          document.getElementById('selected-file-banner').classList.remove('hidden');
+          document.getElementById('selected-file-name').textContent = fileInput.files[0].name;
+          document.getElementById('selected-file-size').textContent = `(${formatBytes(fileInput.files[0].size)})`;
+        }
+      });
+
+      document.getElementById('form-document').addEventListener('submit', handleFormSubmit);
+
+      document.getElementById('document-table-body').addEventListener('click', (e) => {
+        const actionBtn = e.target.closest('button[data-action][data-id]');
+        if (!actionBtn) return;
+        const action = actionBtn.getAttribute('data-action');
+        const docId = actionBtn.getAttribute('data-id');
+        if (action === 'preview') openExcelPreview(docId);
+        else if (action === 'download') downloadOriginalExcel(docId);
+        else if (action === 'edit') openEditModal(docId);
+        else if (action === 'delete') {
+          const targetDoc = documents.find((d) => d.id === docId);
+          if (!targetDoc) return;
+          pendingDeleteId = docId;
+          document.getElementById('delete-doc-name').textContent = `${targetDoc.docNumber} — ${targetDoc.title}`;
+          openModal('modal-confirm-delete');
+        }
+      });
+
+      document.getElementById('btn-confirm-delete-yes').addEventListener('click', async () => {
+        if (!pendingDeleteId) return;
+        const idToDelete = pendingDeleteId;
+        pendingDeleteId = null;
+        await deleteFileBinary(idToDelete);
+        documents = documents.filter((d) => d.id !== idToDelete);
+        await persistMetadata();
+        renderAll();
+        closeModal('modal-confirm-delete');
+        showToast('Dokumen dihapus & tersinkron ke link publik.');
+      });
+
+      document.getElementById('preview-vehicle-select').addEventListener('change', async (e) => {
+        if (!activePreviewDocId) return;
+        const idx = documents.findIndex((d) => d.id === activePreviewDocId);
+        if (idx === -1) return;
+        documents[idx].vehicleType = normalizeVehicleType(e.target.value);
+        await persistMetadata();
+        renderAll();
+        showToast(`Type kendaraan diperbarui & tersinkron.`);
+      });
+
+      document.getElementById('preview-vin-select').addEventListener('change', async (e) => {
+        if (!activePreviewDocId) return;
+        const idx = documents.findIndex((d) => d.id === activePreviewDocId);
+        if (idx === -1) return;
+        documents[idx].totalVin = normalizeTotalVin(e.target.value);
+        await persistMetadata();
+        renderAll();
+        showToast(`Total VIN diperbarui & tersinkron.`);
+      });
+
+      document.getElementById('preview-status-select').addEventListener('change', async (e) => {
+        if (!activePreviewDocId) return;
+        const idx = documents.findIndex((d) => d.id === activePreviewDocId);
+        if (idx === -1) return;
+        documents[idx].status = normalizeVerificationStatus(e.target.value);
+        await persistMetadata();
+        renderAll();
+        showToast(`Status dokumen diperbarui & tersinkron.`);
+      });
+
+      document.getElementById('excel-table-wrapper').addEventListener('change', async (e) => {
+        const vinSelect = e.target.closest('select[data-row-vin-select]');
+        if (vinSelect) {
+          const origRowIdx = parseInt(vinSelect.getAttribute('data-orig-row'), 10);
+          const vinColIdx = parseInt(vinSelect.getAttribute('data-vin-col'), 10);
+          if (activeSheetRows[0] && activeSheetRows[0][vinColIdx] === undefined) activeSheetRows[0][vinColIdx] = 'Total VIN (1-8)';
+          if (activeSheetRows[origRowIdx]) activeSheetRows[origRowIdx][vinColIdx] = normalizeTotalVin(vinSelect.value);
+          await persistEditedWorkbookToDB();
+          renderExcelTable(activeSheetRows, document.getElementById('excel-cell-search')?.value || '');
+          showToast('Total VIN baris Excel tersinkron ke Cloud.');
+          return;
+        }
+
+        const stSelect = e.target.closest('select[data-row-status-select]');
+        if (stSelect) {
+          const origRowIdx = parseInt(stSelect.getAttribute('data-orig-row'), 10);
+          const stColIdx = parseInt(stSelect.getAttribute('data-status-col'), 10);
+          if (activeSheetRows[0] && activeSheetRows[0][stColIdx] === undefined) activeSheetRows[0][stColIdx] = 'Status Verifikasi';
+          if (activeSheetRows[origRowIdx]) activeSheetRows[origRowIdx][stColIdx] = normalizeVerificationStatus(stSelect.value);
+          await persistEditedWorkbookToDB();
+          renderExcelTable(activeSheetRows, document.getElementById('excel-cell-search')?.value || '');
+          showToast('Status baris Excel tersinkron ke Cloud.');
+        }
+      });
+
+      document.getElementById('btn-preview-download').addEventListener('click', () => {
+        if (activePreviewDocId) downloadOriginalExcel(activePreviewDocId);
+      });
+
+      document.getElementById('excel-cell-search').addEventListener('input', (e) => renderExcelTable(activeSheetRows, e.target.value));
+
+      document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+        btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
+      });
+    });
+  </script>
+</body>
+</html>
               }
             });
           }
