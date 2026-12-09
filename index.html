@@ -336,6 +336,10 @@
           <p class="text-xs sm:text-sm font-extrabold tracking-tight text-slate-900 dark:text-white">Control dokumen QI</p>
           <p class="text-[11px] text-amber-700 dark:text-amber-400 font-semibold">PT SGMW Wuling Motor Indonesia</p>
         </div>
+        <h2>Catatan / Data Bersama</h2>
+  <textarea id="isiData" placeholder="Ketik isi atau data di sini..."></textarea>
+  <button onclick="buatLinkBagikan()">Buat & Salin Link Terbaru</button>
+  <input type="text" id="hasilLink" readonly placeholder="Link hasil share akan muncul di sini">
 
         <!-- Badge Logo "W" Wuling pada Dashboard Masuk -->
         <div class="ml-1 inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 shadow-xs" title="Logo Wuling — PT SGMW Wuling Motor Indonesia">
@@ -3208,38 +3212,53 @@
               const modalEl = document.getElementById(modalId);
               if (modalEl && !modalEl.classList.contains('hidden')) {
                 closeModal(modalId);
+                const textarea = document.getElementById('isiData');
+    const inputLink = document.getElementById('hasilLink');
+
+    // 1. Saat halaman dibuka, cek apakah ada data di dalam URL (?data=...)
+    window.addEventListener('DOMContentLoaded', () => {
+      const params = new URLSearchParams(window.location.search);
+      const encodedData = params.get('data');
+
+      if (encodedData) {
+        try {
+          // Decode dari Base64 UTF-8 ke teks asli
+          const decodedText = decodeURIComponent(escape(atob(encodedData)));
+          textarea.value = decodedText;
+          // Simpan juga ke localStorage sebagai cadangan lokal
+          localStorage.setItem('data_web_lokal', decodedText);
+        } catch (e) {
+          console.error('Gagal membaca data dari link:', e);
+        }
+      } else {
+        // Jika link polos (tanpa ?data=), ambil dari localStorage
+        const lokal = localStorage.getItem('data_web_lokal');
+        if (lokal) textarea.value = lokal;
+      }
+    });
+
+    // 2. Simpan otomatis ke localStorage saat mengetik
+    textarea.addEventListener('input', () => {
+      localStorage.setItem('data_web_lokal', textarea.value);
+    });
+
+    // 3. Ubah isi saat ini menjadi link yang bisa dibagikan ke siapa saja
+    function buatLinkBagikan() {
+      const teks = textarea.value;
+      // Encode teks UTF-8 ke Base64 agar aman di URL
+      const encoded = btoa(unescape(encodeURIComponent(teks)));
+      const urlBaru = `${window.location.origin}${window.location.pathname}?data=${encoded}`;
+      
+      inputLink.value = urlBaru;
+      navigator.clipboard.writeText(urlBaru);
+      alert('Link berhasil disalin! Siapa pun yang membuka link ini akan melihat isi yang sama.');
+    }
               }
             });
           }
         });
       });
     })();
-    // 1. NAMA PENYIMPANAN (Ubah jika perlu, jangan pakai spasi)
-  const KUNCI_DATA = "database_aplikasi_saya";
-
-  // 2. FUNGSI SIMPAN (Panggil fungsi ini saat tombol Simpan/Edit diklik)
-  // Cara pakai: simpanDataOtomatis(variabelArrayDataAnda);
-  function simpanDataOtomatis(semuaData) {
-    localStorage.setItem(KUNCI_DATA, JSON.stringify(semuaData));
-    console.log("Berhasil disimpan tanpa download!");
-  }
-
-  // 3. FUNGSI AMBIL DATA (Panggil saat halaman pertama kali dibuka)
-  // Cara pakai: let dataSaya = ambilDataOtomatis();
-  function ambilDataOtomatis() {
-    const dataTersimpan = localStorage.getItem(KUNCI_DATA);
-    if (dataTersimpan) {
-      return JSON.parse(dataTersimpan); // Mengembalikan data terakhir
-    }
-    return []; // Jika masih kosong, kembalikan daftar kosong
-  }
-
-  // 4. FUNGSI EDIT 1 DATA SAJA
-  // Cara pakai: editSatuItem(variabelArrayDataAnda, nomorUrutIndex, dataBaru);
-  function editSatuItem(semuaData, index, nilaiBaru) {
-    semuaData[index] = nilaiBaru; // Ubah 1 data saja
-    simpanDataOtomatis(semuaData); // Langsung timpa di memori browser
-  }
   </script>
 </body>
 </html>
